@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>InsiderFlow</title>
+<meta name="description" content="Insider buying & selling (SEC Form 4) across liquid US stocks — refreshed daily at 3 PM Saudi time.">
+<meta name="theme-color" content="#0b0f17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b0f17'/><path d='M6 22l6-7 5 4 9-11' stroke='%2334d399' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'], mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'] },
+        colors: {
+          ink: { 950: '#0b0f17', 900: '#111723', 850: '#151c2a', 800: '#1b2333', 700: '#273042', 600: '#3a4559', 400: '#8592a8', 300: '#aab4c5', 100: '#e6ebf3' },
+          buy: '#34d399', sell: '#f87171', accent: '#60a5fa', gold: '#fbbf24',
+        },
+      },
+    },
+  };
+</script>
+<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  body { background: #0b0f17; -webkit-tap-highlight-color: transparent; }
+  .num { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .seg button[aria-pressed="true"] { background: #273042; color: #e6ebf3; }
+  select, input { color-scheme: dark; }
+  th[data-sort] { cursor: pointer; user-select: none; }
+  th[data-sort]:hover { color: #e6ebf3; }
+  th[data-active="true"] { color: #60a5fa; }
+  tr.row:hover td { background: #151c2a; }
+  tr.row[aria-selected="true"] td { background: #1b2333; }
+  .scroll-thin::-webkit-scrollbar { height: 6px; width: 6px; }
+  .scroll-thin::-webkit-scrollbar-thumb { background: #273042; border-radius: 3px; }
+  #chart { height: 340px; }
+  @media (min-width: 768px) { #chart { height: 440px; } }
+</style>
+</head>
+<body class="min-h-full text-ink-100 font-sans antialiased">
+
+<header class="sticky top-0 z-30 border-b border-ink-800 bg-ink-950/90 backdrop-blur">
+  <div class="mx-auto max-w-7xl px-4 py-3 flex items-center gap-3">
+    <svg viewBox="0 0 32 32" class="h-8 w-8 shrink-0"><rect width="32" height="32" rx="7" fill="#151c2a"/><path d="M6 22l6-7 5 4 9-11" stroke="#34d399" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="min-w-0">
+      <h1 class="text-base md:text-lg font-semibold leading-tight">InsiderFlow</h1>
+      <p class="text-[11px] md:text-xs text-ink-400 truncate">SEC Form 4 insider trades · US stocks with 1M+ volume</p>
+    </div>
+    <div class="ml-auto text-right">
+      <div id="updated" class="text-[11px] md:text-xs text-ink-300 num whitespace-nowrap">Loading…</div>
+      <div id="asof" class="text-[10px] md:text-[11px] text-ink-400 num whitespace-nowrap"></div>
+    </div>
+  </div>
+</header>
+
+<main class="mx-auto max-w-7xl px-4 pb-16">
+
+  <!-- KPIs -->
+  <section id="kpis" class="grid grid-cols-2 lg:grid-cols-5 gap-2 md:gap-3 mt-4"></section>
+
+  <!-- Filters -->
+  <section class="mt-4 rounded-xl border border-ink-800 bg-ink-900 p-3 md:p-4">
+    <div class="flex flex-col md:flex-row gap-3">
+      <div class="relative flex-1">
+        <svg class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.45 4.39l3.58 3.58a.75.75 0 11-1.06 1.06l-3.58-3.58A7 7 0 012 9z" clip-rule="evenodd"/></svg>
+        <input id="q" type="search" placeholder="Search ticker or company" autocomplete="off" autocapitalize="characters"
+          class="w-full rounded-lg bg-ink-850 border border-ink-700 pl-9 pr-3 py-2.5 text-sm placeholder:text-ink-400 focus:outline-none focus:border-accent">
+      </div>
+      <div class="seg flex rounded-lg bg-ink-850 border border-ink-700 p-1 text-sm" id="period" role="group" aria-label="Period">
+        <button data-v="7" class="flex-1 md:flex-none px-4 py-1.5 rounded-md text-ink-300">7D</button>
+        <button data-v="30" class="flex-1 md:flex-none px-4 py-1.5 rounded-md text-ink-300">30D</button>
+        <button data-v="90" class="flex-1 md:flex-none px-4 py-1.5 rounded-md text-ink-300">90D</button>
+      </div>
+      <div class="seg flex rounded-lg bg-ink-850 border border-ink-700 p-1 text-sm" id="type" role="group" aria-label="Transaction type">
+        <button data-v="all" class="flex-1 md:flex-none px-3 py-1.5 rounded-md text-ink-300">All</button>
+        <button data-v="P" class="flex-1 md:flex-none px-3 py-1.5 rounded-md text-ink-300">Buys</button>
+        <button data-v="S" class="flex-1 md:flex-none px-3 py-1.5 rounded-md text-ink-300">Sells</button>
+        <button data-v="net" class="flex-1 md:flex-none px-3 py-1.5 rounded-md text-ink-300 whitespace-nowrap">Net buy</button>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-3 mt-3 text-sm">
+      <label class="flex flex-col gap-1"><span class="text-[11px] uppercase tracking-wide text-ink-400">Insider title</span>
+        <select id="role" class="rounded-lg bg-ink-850 border border-ink-700 px-2.5 py-2">
+          <option value="all">All insiders</option>
+          <option value="csuite">C-Suite (CEO/CFO/COO/Pres.)</option>
+          <option value="CEO">CEO</option>
+          <option value="CFO">CFO</option>
+          <option value="director">Director / Board</option>
+          <option value="ten">10% Owner</option>
+          <option value="officer">Any officer</option>
+        </select></label>
+      <label class="flex flex-col gap-1"><span class="text-[11px] uppercase tracking-wide text-ink-400">Min transaction</span>
+        <select id="minval" class="rounded-lg bg-ink-850 border border-ink-700 px-2.5 py-2">
+          <option value="0">Any value</option>
+          <option value="50000">$50K+</option>
+          <option value="100000">$100K+</option>
+          <option value="250000">$250K+</option>
+          <option value="500000">$500K+</option>
+          <option value="1000000">$1M+</option>
+          <option value="5000000">$5M+</option>
+        </select></label>
+      <label class="flex flex-col gap-1"><span class="text-[11px] uppercase tracking-wide text-ink-400">Min volume</span>
+        <select id="minvol" class="rounded-lg bg-ink-850 border border-ink-700 px-2.5 py-2">
+          <option value="1000000">1M+ shares</option>
+          <option value="2000000">2M+</option>
+          <option value="5000000">5M+</option>
+          <option value="10000000">10M+</option>
+          <option value="25000000">25M+</option>
+        </select></label>
+      <label class="flex flex-col gap-1"><span class="text-[11px] uppercase tracking-wide text-ink-400">Volume basis</span>
+        <select id="volbasis" class="rounded-lg bg-ink-850 border border-ink-700 px-2.5 py-2">
+          <option value="av30">30-day average</option>
+          <option value="vol">Last session</option>
+        </select></label>
+      <label class="flex flex-col gap-1 col-span-2 md:col-span-1"><span class="text-[11px] uppercase tracking-wide text-ink-400">Sort by</span>
+        <select id="sort" class="rounded-lg bg-ink-850 border border-ink-700 px-2.5 py-2">
+          <option value="score">Sentiment score</option>
+          <option value="net">Net insider $</option>
+          <option value="value">Latest trade value</option>
+          <option value="filed">Latest filing</option>
+          <option value="vol">Volume</option>
+          <option value="av30">Avg volume 30D</option>
+          <option value="ch">Daily % change</option>
+          <option value="s">Ticker</option>
+        </select></label>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 mt-3 text-xs">
+      <span class="text-ink-400 mr-1">Signals:</span>
+      <button data-sig="cluster" class="sig rounded-full border border-ink-700 px-3 py-1 text-ink-300">Cluster buying</button>
+      <button data-sig="csuite" class="sig rounded-full border border-ink-700 px-3 py-1 text-ink-300">C-Suite buy</button>
+      <button data-sig="board" class="sig rounded-full border border-ink-700 px-3 py-1 text-ink-300">Board buy</button>
+      <button data-sig="noplan" class="sig rounded-full border border-ink-700 px-3 py-1 text-ink-300">Exclude 10b5-1 plan sales</button>
+      <button id="reset" class="ml-auto text-ink-400 hover:text-ink-100 underline underline-offset-2">Reset</button>
+    </div>
+  </section>
+
+  <!-- Detail / chart -->
+  <section id="detail" class="hidden fixed inset-0 z-40 overflow-y-auto overscroll-contain bg-ink-900 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]
+    lg:static lg:z-auto lg:overflow-visible lg:mt-4 lg:rounded-xl lg:border lg:border-ink-800 lg:pt-0 lg:pb-0 scroll-mt-20">
+    <div class="flex items-start gap-3 p-3 md:p-4 border-b border-ink-800">
+      <div class="min-w-0">
+        <div class="flex items-baseline gap-2 flex-wrap">
+          <h2 id="d-sym" class="text-xl md:text-2xl font-semibold"></h2>
+          <span id="d-px" class="num text-lg"></span>
+          <span id="d-ch" class="num text-sm"></span>
+        </div>
+        <p id="d-name" class="text-xs md:text-sm text-ink-400 truncate"></p>
+      </div>
+      <button id="d-close" class="ml-auto shrink-0 flex items-center gap-1 rounded-lg px-2 py-2 text-sm text-ink-300 hover:text-ink-100 hover:bg-ink-800 border border-ink-700 lg:border-0" aria-label="Close chart"><span class="lg:hidden">All stocks</span>
+        <svg viewBox="0 0 20 20" class="h-5 w-5" fill="currentColor"><path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"/></svg>
+      </button>
+    </div>
+    <div id="d-stats" class="grid grid-cols-2 md:grid-cols-5 gap-px bg-ink-800 border-b border-ink-800"></div>
+    <div class="px-3 md:px-4 pt-3 flex items-center gap-2 flex-wrap">
+      <div class="seg flex rounded-lg bg-ink-850 border border-ink-700 p-1 text-xs" id="range">
+        <button data-v="21" class="px-3 py-1 rounded-md text-ink-300">1M</button>
+        <button data-v="63" class="px-3 py-1 rounded-md text-ink-300">3M</button>
+        <button data-v="126" class="px-3 py-1 rounded-md text-ink-300">6M</button>
+        <button data-v="0" class="px-3 py-1 rounded-md text-ink-300">1Y</button>
+      </div>
+      <div class="flex items-center gap-3 text-[11px] text-ink-400 ml-auto">
+        <span class="flex items-center gap-1"><span class="inline-block h-2 w-2 rounded-full bg-buy"></span>Insider buy</span>
+        <span class="flex items-center gap-1"><span class="inline-block h-2 w-2 rounded-full bg-sell"></span>Insider sale</span>
+      </div>
+    </div>
+    <div class="relative px-1 md:px-2 pt-2">
+      <div id="legend" class="absolute left-3 md:left-4 top-3 z-10 text-[11px] num text-ink-300 pointer-events-none"></div>
+      <div id="chart"></div>
+      <div id="chart-msg" class="hidden absolute inset-0 grid place-items-center text-sm text-ink-400"></div>
+    </div>
+    <div class="p-3 md:p-4">
+      <h3 class="text-xs uppercase tracking-wide text-ink-400 mb-2">Insider transactions · <span id="d-period"></span></h3>
+      <div class="overflow-x-auto scroll-thin rounded-lg border border-ink-800">
+        <table class="w-full text-xs md:text-sm">
+          <thead class="bg-ink-850 text-ink-400 text-[11px] uppercase tracking-wide whitespace-nowrap">
+            <tr><th class="text-left px-3 py-2">Insider</th><th class="text-left px-3 py-2">Type</th><th class="text-right px-3 py-2">Shares</th><th class="text-right px-3 py-2">Price</th><th class="text-right px-3 py-2">Value</th><th class="text-right px-3 py-2 hidden sm:table-cell">Owned after</th><th class="text-right px-3 py-2">Trade / Filed</th></tr>
+          </thead>
+          <tbody id="d-tx" class="divide-y divide-ink-800"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Results -->
+  <section class="mt-4">
+    <div class="flex items-center justify-between mb-2">
+      <p id="count" class="text-xs text-ink-400"></p>
+      <details class="relative text-xs">
+        <summary class="cursor-pointer list-none text-accent hover:underline">How the score works</summary>
+        <div class="absolute right-0 z-20 mt-2 w-[min(92vw,26rem)] rounded-xl border border-ink-700 bg-ink-850 p-4 text-ink-300 leading-relaxed shadow-2xl">
+          <p class="mb-2"><b class="text-ink-100">Insider Sentiment Score</b> runs from −100 (all selling) to +100 (all buying), using open-market purchases (Form 4 code P) and sales (code S) in the selected period.</p>
+          <p class="mb-2">Buys are weighted by role: CEO ×1.5, CFO ×1.4, other C-Suite ×1.3, Director ×1.2, Officer / 10% Owner ×1.0. Sales count at ×0.5, and pre-scheduled <b>10b5-1 plan</b> sales at ×0.25, because routine selling says less than buying.</p>
+          <p class="mb-2"><span class="text-gold">Cluster buying</span> means 3 or more different insiders bought in the period.</p>
+          <p class="text-ink-400">Data comes from SEC EDGAR filings and Yahoo Finance daily bars. It isn't investment advice.</p>
+        </div>
+      </details>
+    </div>
+
+    <!-- desktop table (lg+) -->
+    <div class="hidden lg:block overflow-x-auto scroll-thin rounded-xl border border-ink-800 bg-ink-900">
+      <table class="w-full text-sm">
+        <thead class="bg-ink-850 text-ink-400 text-[11px] uppercase tracking-wide whitespace-nowrap">
+          <tr>
+            <th data-sort="s" class="text-left px-3 py-2.5">Ticker</th>
+            <th data-sort="ch" class="text-right px-3 py-2.5">Price / Chg</th>
+            <th data-sort="vol" class="text-right px-3 py-2.5">Volume</th>
+            <th data-sort="av30" class="text-right px-3 py-2.5">Avg 30D</th>
+            <th data-sort="value" class="text-left px-3 py-2.5">Recent insider action</th>
+            <th class="text-left px-3 py-2.5">Insider / Role</th>
+            <th data-sort="filed" class="text-right px-3 py-2.5">Trade / Filed</th>
+            <th data-sort="net" class="text-right px-3 py-2.5">Net $</th>
+            <th data-sort="score" class="text-right px-3 py-2.5">Score</th>
+          </tr>
+        </thead>
+        <tbody id="rows" class="divide-y divide-ink-800"></tbody>
+      </table>
+    </div>
+
+    <!-- cards (phones & tablets) -->
+    <div id="cards" class="lg:hidden grid md:grid-cols-2 gap-2"></div>
+
+    <div class="mt-4 text-center">
+      <button id="more" class="hidden rounded-lg border border-ink-700 px-5 py-2 text-sm text-ink-300 hover:bg-ink-850">Show more</button>
+    </div>
+    <div id="empty" class="hidden rounded-xl border border-dashed border-ink-700 p-10 text-center text-sm text-ink-400">No stocks match these filters. Try a longer period or a lower minimum value.</div>
+  </section>
+
+  <footer class="mt-10 text-center text-[11px] text-ink-400 leading-relaxed">
+    Sources: SEC EDGAR Form 4 (open-market P/S transactions) · Yahoo Finance daily bars · refreshed daily at 15:00 Saudi time (12:00 UTC).<br>
+    This is information only, not investment advice. Charts by <a class="underline" href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a>.
+  </footer>
+</main>
+
+<script>
+(() => {
+  // ------------------------------------------------------------ helpers --
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const compact = (n, d = 1) => {
+    const a = Math.abs(n);
+    if (a >= 1e9) return (n / 1e9).toFixed(d) + 'B';
+    if (a >= 1e6) return (n / 1e6).toFixed(d) + 'M';
+    if (a >= 1e3) return (n / 1e3).toFixed(a >= 1e5 ? 0 : d) + 'K';
+    return Math.round(n).toString();
+  };
+  const money = n => (n < 0 ? '−$' : '$') + compact(Math.abs(n));
+  const price = n => n == null ? '—' : '$' + (n < 1 ? n.toFixed(4) : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const pct = n => (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+  const shortDate = d => { const [y, m, dd] = d.split('-'); return `${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m - 1]} ${+dd}`; };
+  const secUrl = t => `https://www.sec.gov/Archives/edgar/data/${t.cik}/${t.a.replace(/-/g, '')}/`;
+  const CSUITE = new Set(['CEO', 'CFO', 'COO', 'President', 'C-Suite']);
+  const W_BUY = { CEO: 1.5, CFO: 1.4, COO: 1.3, President: 1.3, 'C-Suite': 1.3, Director: 1.2, Officer: 1, '10% Owner': 1, Other: 0.8 };
+  const roleMatch = (t, r) => r === 'all' ? true
+    : r === 'csuite' ? CSUITE.has(t.r)
+    : r === 'director' ? !!(t.fl & 1)
+    : r === 'ten' ? !!(t.fl & 4)
+    : r === 'officer' ? !!(t.fl & 2) || CSUITE.has(t.r) || t.r === 'Officer'
+    : t.r === r;
+
+  const store = { get(k, d) { try { const v = localStorage.getItem('if.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+                  set(k, v) { try { localStorage.setItem('if.' + k, JSON.stringify(v)); } catch {} } };
+
+  const DEFAULTS = { period: 30, type: 'all', role: 'all', minval: 0, minvol: 1000000, volbasis: 'av30', sort: 'score', dir: -1, q: '', sigs: [] };
+  const state = { ...DEFAULTS, ...store.get('filters', {}), q: '' };
+  let DATA = null, byTicker = new Map(), txBy = new Map(), refDate = null, shown = 60, selected = null;
+
+  // --------------------------------------------------------------- data --
+  async function load() {
+    try {
+      const res = await fetch('data/dashboard.json', { cache: 'no-cache' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      DATA = await res.json();
+    } catch (e) {
+      $('#updated').textContent = 'Data unavailable';
+      $('#empty').classList.remove('hidden');
+      $('#empty').textContent = 'The data file has not been generated yet. Run the "Update insider data" workflow in GitHub Actions.';
+      return;
+    }
+    DATA.tickers.forEach(t => byTicker.set(t.s, t));
+    for (const t of DATA.tx) { t.cik = byTicker.get(t.s)?.cik; (txBy.get(t.s) || txBy.set(t.s, []).get(t.s)).push(t); }
+    refDate = new Date(DATA.generatedAt);
+    const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+    $('#updated').innerHTML = '<span class="hidden sm:inline">Updated </span>' + fmt.format(refDate) + ' AST';
+    $('#asof').textContent = 'Prices: ' + shortDate(DATA.priceAsOf) + ' close';
+    syncControls();
+    render();
+    const hash = decodeURIComponent(location.hash.slice(1)).toUpperCase();
+    if (hash && byTicker.has(hash)) select(hash, false);
+  }
+
+  function cutoff(days) { const d = new Date(refDate); d.setUTCDate(d.getUTCDate() - days); return d.toISOString().slice(0, 10); }
+
+  // Per-ticker metrics for a period (all P/S, regardless of the row filters).
+  function metrics(sym, from) {
+    const txs = (txBy.get(sym) || []).filter(t => t.d >= from);
+    let buy = 0, sell = 0, bw = 0, sw = 0;
+    const buyers = new Set(); let csuiteBuy = false, boardBuy = false;
+    for (const t of txs) {
+      if (t.c === 'P') { buy += t.v; bw += t.v * (W_BUY[t.r] || 1); buyers.add(t.o); if (CSUITE.has(t.r)) csuiteBuy = true; if (t.fl & 1) boardBuy = true; }
+      else { sell += t.v; sw += t.v * (t.p ? 0.25 : 0.5); }
+    }
+    const score = bw + sw > 0 ? Math.round(100 * (bw - sw) / (bw + sw)) : 0;
+    return { txs, buy, sell, net: buy - sell, score, buyers: buyers.size, cluster: buyers.size >= 3, csuiteBuy, boardBuy };
+  }
+
+  function compute() {
+    const from = cutoff(state.period);
+    const q = state.q.trim().toUpperCase();
+    const rows = [];
+    for (const tk of DATA.tickers) {
+      if ((tk[state.volbasis] || 0) < state.minvol) continue;
+      if (q && !tk.s.includes(q) && !tk.n.toUpperCase().includes(q)) continue;
+      const m = metrics(tk.s, from);
+      if (!m.txs.length) continue;
+      if (state.type === 'net' && m.net <= 0) continue;
+      if (state.sigs.includes('cluster') && !m.cluster) continue;
+      if (state.sigs.includes('csuite') && !m.csuiteBuy) continue;
+      if (state.sigs.includes('board') && !m.boardBuy) continue;
+      const match = m.txs.filter(t =>
+        (state.type === 'all' || state.type === 'net' || t.c === state.type) &&
+        roleMatch(t, state.role) && t.v >= state.minval &&
+        !(state.sigs.includes('noplan') && t.c === 'S' && t.p));
+      if (!match.length) continue;
+      const last = match.reduce((a, t) => (t.f > a.f || (t.f === a.f && t.v > a.v)) ? t : a);
+      rows.push({ tk, m, last });
+    }
+    const key = { s: r => r.tk.s, ch: r => r.tk.ch, vol: r => r.tk.vol, av30: r => r.tk.av30, value: r => r.last.v,
+                  filed: r => r.last.f + r.last.d, net: r => r.m.net, score: r => r.m.score * 1e13 + r.m.net }[state.sort];
+    const dir = state.sort === 's' ? -state.dir : state.dir;
+    rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+    return { rows, from };
+  }
+
+  // ------------------------------------------------------------- render --
+  const badge = t => t.c === 'P'
+    ? '<span class="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-buy/15 text-buy">BUY</span>'
+    : `<span class="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-sell/15 text-sell">SELL</span>${t.p ? '<span class="ml-1 text-[10px] text-ink-400" title="Pre-scheduled 10b5-1 trading plan">10b5-1</span>' : ''}`;
+  const roleChip = t => `<span class="inline-block rounded bg-ink-800 px-1.5 py-0.5 text-[10px] font-medium ${CSUITE.has(t.r) ? 'text-gold' : 'text-ink-300'}">${esc(t.r)}</span>`;
+  const scoreChip = s => {
+    const c = s >= 40 ? 'bg-buy/20 text-buy' : s > 0 ? 'bg-buy/10 text-buy/80' : s <= -40 ? 'bg-sell/20 text-sell' : s < 0 ? 'bg-sell/10 text-sell/80' : 'bg-ink-800 text-ink-300';
+    return `<span class="num inline-block min-w-[3rem] text-center rounded px-1.5 py-0.5 text-xs font-semibold ${c}">${s > 0 ? '+' : ''}${s}</span>`;
+  };
+  const sigChips = m => [
+    m.cluster ? `<span class="rounded bg-gold/15 text-gold px-1.5 py-0.5 text-[10px] font-semibold" title="${m.buyers} distinct insiders bought">CLUSTER ×${m.buyers}</span>` : '',
+    m.csuiteBuy ? '<span class="rounded bg-accent/15 text-accent px-1.5 py-0.5 text-[10px] font-semibold">C-SUITE BUY</span>' : '',
+    !m.csuiteBuy && m.boardBuy ? '<span class="rounded bg-accent/10 text-accent/90 px-1.5 py-0.5 text-[10px] font-semibold">BOARD BUY</span>' : '',
+  ].join(' ');
+  const chg = n => `<span class="${n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : 'text-ink-300'}">${pct(n)}</span>`;
+
+  function renderKpis(rows, from) {
+    let buy = 0, sell = 0, clusters = 0, netBuyers = 0;
+    for (const r of rows) { buy += r.m.buy; sell += r.m.sell; if (r.m.cluster) clusters++; if (r.m.net > 0) netBuyers++; }
+    const card = (label, value, sub, cls = '') => `<div class="rounded-xl border border-ink-800 bg-ink-900 px-3 py-2.5 md:px-4 md:py-3">
+      <div class="text-[10px] md:text-[11px] uppercase tracking-wide text-ink-400">${label}</div>
+      <div class="num text-lg md:text-2xl font-semibold mt-0.5 ${cls}">${value}</div>
+      <div class="text-[10px] md:text-[11px] text-ink-400 mt-0.5">${sub}</div></div>`;
+    $('#kpis').innerHTML =
+      card('Stocks', rows.length.toLocaleString(), `with insider trades · ${state.period}D`) +
+      card('Insider buying', money(buy), 'open-market purchases', 'text-buy') +
+      card('Insider selling', money(sell), 'open-market sales', 'text-sell') +
+      card('Net buyers', netBuyers.toLocaleString(), 'buys exceed sales', 'text-accent') +
+      `<div class="col-span-2 lg:col-span-1">${card('Cluster buys', clusters.toLocaleString(), '3+ insiders buying', 'text-gold')}</div>`;
+  }
+
+  function render() {
+    const { rows, from } = compute();
+    renderKpis(rows, from);
+    $('#count').textContent = `${rows.length.toLocaleString()} stocks · insider trades since ${shortDate(from)} · ${compact(state.minvol, 0)}+ ${state.volbasis === 'av30' ? 'avg' : 'daily'} volume`;
+    $('#empty').classList.toggle('hidden', rows.length > 0);
+    const page = rows.slice(0, shown);
+    $('#more').classList.toggle('hidden', rows.length <= shown);
+    $('#more').textContent = `Show more (${(rows.length - shown).toLocaleString()} left)`;
+
+    $('#rows').innerHTML = page.map(({ tk, m, last }) => `
+      <tr class="row cursor-pointer" data-s="${tk.s}" aria-selected="${tk.s === selected}">
+        <td class="px-3 py-2.5 max-w-[14rem]"><div class="font-semibold">${tk.s}</div><div class="text-[11px] text-ink-400 truncate">${esc(tk.n)}</div></td>
+        <td class="px-3 py-2.5 text-right num"><div>${price(tk.px)}</div><div class="text-[11px]">${chg(tk.ch)}</div></td>
+        <td class="px-3 py-2.5 text-right num ${tk.vol > tk.av30 * 1.5 ? 'text-gold' : ''}">${compact(tk.vol)}</td>
+        <td class="px-3 py-2.5 text-right num text-ink-300">${compact(tk.av30)}</td>
+        <td class="px-3 py-2.5"><div class="flex items-center gap-1.5">${badge(last)}<span class="num font-medium">${money(last.v)}</span></div>
+          <div class="text-[11px] text-ink-400 num mt-0.5">${compact(last.sh)} sh @ ${price(last.px)}</div></td>
+        <td class="px-3 py-2.5 max-w-[13rem]"><div class="truncate text-ink-100" title="${esc(last.o)}">${esc(last.o)}</div>
+          <div class="mt-0.5 flex items-center gap-1 flex-wrap">${roleChip(last)}${sigChips(m)}</div></td>
+        <td class="px-3 py-2.5 text-right num text-[12px] whitespace-nowrap"><div>${shortDate(last.d)}</div><div class="text-ink-400">${shortDate(last.f)}</div></td>
+        <td class="px-3 py-2.5 text-right num ${m.net > 0 ? 'text-buy' : m.net < 0 ? 'text-sell' : ''}">${money(m.net)}</td>
+        <td class="px-3 py-2.5 text-right">${scoreChip(m.score)}</td>
+      </tr>`).join('');
+
+    $('#cards').innerHTML = page.map(({ tk, m, last }) => `
+      <button class="row block w-full text-left rounded-xl border ${tk.s === selected ? 'border-accent' : 'border-ink-800'} bg-ink-900 p-3 active:bg-ink-850" data-s="${tk.s}">
+        <div class="flex items-start gap-2">
+          <div class="min-w-0 flex-1"><div class="flex items-center gap-2"><span class="font-semibold">${tk.s}</span>${scoreChip(m.score)}</div>
+            <div class="text-[11px] text-ink-400 truncate">${esc(tk.n)}</div></div>
+          <div class="text-right num shrink-0"><div class="text-sm">${price(tk.px)}</div><div class="text-[11px]">${chg(tk.ch)}</div></div>
+        </div>
+        <div class="mt-2 flex items-center gap-1.5 flex-wrap">${badge(last)}<span class="num text-sm font-medium">${money(last.v)}</span>
+          <span class="num text-[11px] text-ink-400">${compact(last.sh)} sh @ ${price(last.px)}</span></div>
+        <div class="mt-1.5 flex items-center gap-1 flex-wrap text-[11px]"><span class="truncate max-w-[55%] text-ink-300">${esc(last.o)}</span>${roleChip(last)}${sigChips(m)}</div>
+        <div class="mt-2 grid grid-cols-3 gap-2 text-[10px] text-ink-400 border-t border-ink-800 pt-2">
+          <div>Vol <span class="num text-ink-300">${compact(tk.vol)}</span><br>Avg <span class="num text-ink-300">${compact(tk.av30)}</span></div>
+          <div>Net ${state.period}D<br><span class="num ${m.net > 0 ? 'text-buy' : m.net < 0 ? 'text-sell' : 'text-ink-300'}">${money(m.net)}</span></div>
+          <div class="text-right">Trade <span class="num text-ink-300">${shortDate(last.d)}</span><br>Filed <span class="num text-ink-300">${shortDate(last.f)}</span></div>
+        </div>
+      </button>`).join('');
+
+    $$('th[data-sort]').forEach(th => th.dataset.active = th.dataset.sort === state.sort);
+    if (selected) renderDetailStats();
+  }
+
+  // ------------------------------------------------------------- detail --
+  let chart, candle, volume, bars = [], priceCache = new Map(), rangeBars = store.get('range', 126);
+
+  function ensureChart() {
+    if (chart) return;
+    chart = LightweightCharts.createChart($('#chart'), {
+      autoSize: true,
+      layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#8592a8', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 11 },
+      grid: { vertLines: { color: 'rgba(39,48,66,.45)' }, horzLines: { color: 'rgba(39,48,66,.45)' } },
+      rightPriceScale: { borderColor: '#273042', scaleMargins: { top: 0.1, bottom: 0.26 } },
+      timeScale: { borderColor: '#273042', rightOffset: 8, fixLeftEdge: true },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+      handleScroll: { vertTouchDrag: false },
+    });
+    candle = chart.addCandlestickSeries({ upColor: '#34d399', downColor: '#f87171', borderVisible: false, wickUpColor: '#34d399', wickDownColor: '#f87171' });
+    volume = chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false });
+    chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    chart.subscribeCrosshairMove(p => {
+      const b = p.time && bars.find(x => x[0] === p.time);
+      legend(b || bars.at(-1));
+    });
+  }
+
+  function legend(b) {
+    if (!b) return $('#legend').innerHTML = '';
+    const up = b[4] >= b[1];
+    $('#legend').innerHTML = `<span class="text-ink-400">${b[0]}</span> O <span class="${up ? 'text-buy' : 'text-sell'}">${b[1]}</span> H <span class="${up ? 'text-buy' : 'text-sell'}">${b[2]}</span> L <span class="${up ? 'text-buy' : 'text-sell'}">${b[3]}</span> C <span class="${up ? 'text-buy' : 'text-sell'}">${b[4]}</span> V <span class="text-ink-100">${compact(b[5])}</span>`;
+  }
+
+  function applyRange() {
+    $$('#range button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === rangeBars));
+    if (!bars.length) return;
+    if (!rangeBars || rangeBars >= bars.length) chart.timeScale().fitContent();
+    else chart.timeScale().setVisibleLogicalRange({ from: bars.length - rangeBars, to: bars.length + 6 });
+  }
+
+  function chartMsg(text) { const el = $('#chart-msg'); el.textContent = text || ''; el.classList.toggle('hidden', !text); }
+
+  async function select(sym, scroll = true, push = true) {
+    if (push && location.hash !== '#' + sym) {
+      if (history.state?.detail) history.replaceState({ detail: true }, '', '#' + sym);
+      else history.pushState({ detail: true }, '', '#' + sym);
+    }
+    selected = sym;
+    const tk = byTicker.get(sym);
+    $('#detail').classList.remove('hidden');
+    $('#detail').scrollTop = 0;
+    document.body.classList.add('overflow-hidden', 'lg:overflow-auto');
+    $('#d-sym').textContent = sym;
+    $('#d-name').textContent = `${tk.n} · ${tk.ex}`;
+    $('#d-px').textContent = price(tk.px);
+    $('#d-ch').innerHTML = chg(tk.ch);
+    render();
+    if (scroll && matchMedia('(min-width: 1024px)').matches) requestAnimationFrame(() => $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' }));
+
+    ensureChart();
+    chartMsg('Loading chart…');
+    try {
+      if (!priceCache.has(sym)) {
+        const r = await fetch(`data/prices/${encodeURIComponent(sym)}.json`);
+        if (!r.ok) throw new Error();
+        priceCache.set(sym, await r.json());
+      }
+    } catch { if (selected === sym) chartMsg('Price history unavailable'); return; }
+    if (selected !== sym) return;
+    bars = priceCache.get(sym);
+    candle.setData(bars.map(b => ({ time: b[0], open: b[1], high: b[2], low: b[3], close: b[4] })));
+    volume.setData(bars.map(b => ({ time: b[0], value: b[5], color: b[4] >= b[1] ? 'rgba(52,211,153,.35)' : 'rgba(248,113,113,.35)' })));
+    setMarkers();
+    chartMsg('');
+    legend(bars.at(-1));
+    // autoSize measures the container asynchronously — set the range once it has a width
+    requestAnimationFrame(() => requestAnimationFrame(applyRange));
+  }
+
+  // One marker per bar per side, with the summed dollar value.
+  function setMarkers() {
+    if (!bars.length) return;
+    const dates = bars.map(b => b[0]);
+    const snap = d => dates.find(x => x >= d);
+    const agg = new Map();
+    for (const t of txBy.get(selected) || []) {
+      const day = snap(t.d); if (!day) continue;
+      const k = day + t.c;
+      const a = agg.get(k) || { time: day, c: t.c, v: 0 };
+      a.v += t.v; agg.set(k, a);
+    }
+    const markers = [...agg.values()].sort((a, b) => a.time.localeCompare(b.time) || a.c.localeCompare(b.c)).map(a => a.c === 'P'
+      ? { time: a.time, position: 'belowBar', color: '#34d399', shape: 'arrowUp', text: 'B ' + money(a.v) }
+      : { time: a.time, position: 'aboveBar', color: '#f87171', shape: 'arrowDown', text: 'S ' + money(a.v) });
+    candle.setMarkers(markers);
+  }
+
+  function renderDetailStats() {
+    const from = cutoff(state.period);
+    const m = metrics(selected, from);
+    const tk = byTicker.get(selected);
+    const cell = (l, v, cls = '') => `<div class="bg-ink-900 px-3 py-2"><div class="text-[10px] uppercase tracking-wide text-ink-400">${l}</div><div class="num text-sm md:text-base font-semibold ${cls}">${v}</div></div>`;
+    $('#d-stats').innerHTML =
+      cell(`Score · ${state.period}D`, (m.score > 0 ? '+' : '') + m.score, m.score > 0 ? 'text-buy' : m.score < 0 ? 'text-sell' : '') +
+      cell('Insider buys', money(m.buy), 'text-buy') +
+      cell('Insider sales', money(m.sell), 'text-sell') +
+      cell('Distinct buyers', m.buyers + (m.cluster ? ' · cluster' : ''), m.cluster ? 'text-gold' : '') +
+      `<div class="col-span-2 md:col-span-1">${cell('Vol / Avg 30D', `${compact(tk.vol)} / ${compact(tk.av30)}`)}</div>`;
+    $('#d-period').textContent = `last ${state.period} days`;
+    $('#d-tx').innerHTML = m.txs.length ? m.txs.map(t => `
+      <tr>
+        <td class="px-3 py-2 max-w-[12rem]"><a href="${secUrl(t)}" target="_blank" rel="noopener" class="block truncate hover:text-accent" title="Open the SEC filing">${esc(t.o)}</a>
+          <div class="mt-0.5">${roleChip(t)}${t.ti && t.ti !== t.r ? ` <span class="text-[10px] text-ink-400">${esc(t.ti)}</span>` : ''}</div></td>
+        <td class="px-3 py-2">${badge(t)}</td>
+        <td class="px-3 py-2 text-right num">${t.sh.toLocaleString()}</td>
+        <td class="px-3 py-2 text-right num">${price(t.px)}</td>
+        <td class="px-3 py-2 text-right num font-medium ${t.c === 'P' ? 'text-buy' : 'text-sell'}">${money(t.v)}</td>
+        <td class="px-3 py-2 text-right num text-ink-300 hidden sm:table-cell">${t.own == null ? '—' : compact(t.own)}</td>
+        <td class="px-3 py-2 text-right num text-[11px] whitespace-nowrap"><div>${shortDate(t.d)}</div><div class="text-ink-400">${shortDate(t.f)}</div></td>
+      </tr>`).join('') : `<tr><td colspan="7" class="px-3 py-6 text-center text-ink-400">No open-market insider trades in the last ${state.period} days.</td></tr>`;
+  }
+
+  // ----------------------------------------------------------- controls --
+  function syncControls() {
+    $$('#period button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === state.period));
+    $$('#type button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === state.type));
+    $$('.sig').forEach(b => {
+      const on = state.sigs.includes(b.dataset.sig);
+      b.classList.toggle('bg-accent/15', on); b.classList.toggle('border-accent', on); b.classList.toggle('text-accent', on);
+    });
+    $('#role').value = state.role; $('#minval').value = state.minval; $('#minvol').value = state.minvol;
+    $('#volbasis').value = state.volbasis; $('#sort').value = state.sort; $('#q').value = state.q;
+  }
+  function update(patch) {
+    Object.assign(state, patch);
+    shown = 60;
+    const { q, ...persist } = state; store.set('filters', persist);
+    syncControls(); render();
+  }
+
+  $('#period').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ period: +b.dataset.v }); });
+  $('#type').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ type: b.dataset.v }); });
+  $$('.sig').forEach(b => b.addEventListener('click', () => {
+    const s = b.dataset.sig;
+    update({ sigs: state.sigs.includes(s) ? state.sigs.filter(x => x !== s) : [...state.sigs, s] });
+  }));
+  $('#role').addEventListener('change', e => update({ role: e.target.value }));
+  $('#minval').addEventListener('change', e => update({ minval: +e.target.value }));
+  $('#minvol').addEventListener('change', e => update({ minvol: +e.target.value }));
+  $('#volbasis').addEventListener('change', e => update({ volbasis: e.target.value }));
+  $('#sort').addEventListener('change', e => update({ sort: e.target.value, dir: -1 }));
+  let qTimer; $('#q').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => update({ q: e.target.value }), 120); });
+  $('#reset').addEventListener('click', () => update({ ...DEFAULTS }));
+  $$('th[data-sort]').forEach(th => th.addEventListener('click', () => {
+    const s = th.dataset.sort;
+    update(state.sort === s ? { dir: -state.dir } : { sort: s, dir: -1 });
+  }));
+  $('#more').addEventListener('click', () => { shown += 60; render(); });
+  const onRow = e => { const r = e.target.closest('.row'); if (r) select(r.dataset.s); };
+  $('#rows').addEventListener('click', onRow);
+  $('#cards').addEventListener('click', onRow);
+  $('#range').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; rangeBars = +b.dataset.v; store.set('range', rangeBars); applyRange(); });
+  function closeDetail() {
+    selected = null; $('#detail').classList.add('hidden');
+    document.body.classList.remove('overflow-hidden', 'lg:overflow-auto');
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    render();
+  }
+  // On phones the chart is a full-screen sheet, so the Back button should close it.
+  $('#d-close').addEventListener('click', () => history.state?.detail ? history.back() : closeDetail());
+  window.addEventListener('popstate', () => {
+    const h = decodeURIComponent(location.hash.slice(1)).toUpperCase();
+    if (h && byTicker.has(h)) select(h, false, false); else if (selected) closeDetail();
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>

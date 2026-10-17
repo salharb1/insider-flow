@@ -1,0 +1,97 @@
+name: Update insider data
+
+on:
+  schedule:
+    - cron: '0 12 * * *'        # 12:00 UTC = 3:00 PM Saudi Arabia (AST, UTC+3), every day
+  workflow_dispatch:            # "Run workflow" button in the Actions tab
+    inputs:
+      full_backfill:
+        description: 'Rebuild the full 90-day insider history from scratch (~45 min)'
+        type: boolean
+        default: false
+  push:                         # redeploy when the page or the script changes
+    branches: [main]
+    paths: ['index.html', 'scripts/**', '.github/workflows/update.yml']
+
+permissions:
+  contents: write   # only for the keep-alive commit below
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  # GitHub disables cron workflows after 60 days without repository activity.
+  # This job adds an empty commit when the last one is 50+ days old.
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          age=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          echo "Last commit is $age days old"
+          if [ "$age" -ge 50 ]; then
+            git config user.name  "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "chore: keep scheduled workflow alive"
+            git push
+          fi
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The filing DB (processed Form 4s + 90 days of trades) carries over between runs,
+      # so a normal daily run downloads only the newest filings (~1–3 min).
+      - name: Restore filing DB
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/db.json.gz
+          key: insider-db-${{ github.run_id }}
+          restore-keys: insider-db-
+
+      - name: Fetch SEC Form 4 + price data
+        env:
+          SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
+          FULL_BACKFILL: ${{ inputs.full_backfill && '1' || '0' }}
+          # If the cache was evicted, rebuild from the copy published with the site.
+          DB_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/db.json.gz
+        run: node scripts/update-data.mjs
+
+      - name: Save filing DB
+        if: always() && hashFiles('.cache/db.json.gz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/db.json.gz
+          key: insider-db-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp index.html _site/
+          cp -r data _site/data
+          touch _site/.nojekyll
+          du -sh _site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
